@@ -214,6 +214,32 @@ describe("App", () => {
     );
   });
 
+  it("copies an existing shared-session link", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText }
+    });
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession.mockResolvedValue({
+      token: "share-token",
+      players: ["Alice", "Bob", "Cara", "Dan"],
+      schedule: sharedSchedule,
+      playedMatchKeys: [],
+      expiresAt: "2026-06-14T18:30:00.000Z"
+    });
+
+    const shareUrl = `${window.location.origin}/?session=share-token`;
+
+    render(<App />);
+    await screen.findByText(shareUrl);
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+
+    expect(writeText).toHaveBeenCalledWith(shareUrl);
+    expect(screen.getByText("Copied.")).toBeTruthy();
+  });
+
   it("updates shared checkbox state through the remote API", async () => {
     const user = userEvent.setup();
     window.history.replaceState({}, "", "/?session=share-token");
@@ -323,10 +349,50 @@ describe("App", () => {
 
     render(<App />);
     await screen.findByText("Played: 0 / 2");
-    broadcastHandler?.();
+    await act(async () => {
+      broadcastHandler?.();
+      await Promise.resolve();
+    });
 
     expect(await screen.findByText("Played: 1 / 2")).toBeTruthy();
     expect(mockedSharedSessionApi.getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears reconnecting status after receiving a realtime broadcast", async () => {
+    let broadcastHandler: (() => void) | undefined;
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession
+      .mockResolvedValueOnce({
+        token: "share-token",
+        players: ["Alice", "Bob", "Cara", "Dan"],
+        schedule: sharedSchedule,
+        playedMatchKeys: [],
+        expiresAt: "2026-06-14T18:30:00.000Z"
+      })
+      .mockResolvedValueOnce({
+        token: "share-token",
+        players: ["Alice", "Bob", "Cara", "Dan"],
+        schedule: sharedSchedule,
+        playedMatchKeys: ["Alice+Bob vs Cara+Dan"],
+        expiresAt: "2026-06-14T18:30:00.000Z"
+      });
+    mockedSharedSessionApi.subscribeToSession.mockImplementation(
+      (_token, onChange, onStatusChange) => {
+        broadcastHandler = onChange;
+        onStatusChange("reconnecting");
+        return { unsubscribe: vi.fn() };
+      }
+    );
+
+    render(<App />);
+    await screen.findByText("Live sync reconnecting.");
+    await act(async () => {
+      broadcastHandler?.();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText("Played: 1 / 2")).toBeTruthy();
+    expect(screen.queryByText("Live sync reconnecting.")).toBeNull();
   });
 
   it("polls shared state while realtime is reconnecting", async () => {
@@ -368,5 +434,36 @@ describe("App", () => {
 
     expect(screen.getByText("Played: 1 / 2")).toBeTruthy();
     expect(mockedSharedSessionApi.getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("removes reconnecting status when realtime reconnects", async () => {
+    let statusHandler: ((status: "connected" | "reconnecting") => void) | undefined;
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession.mockResolvedValue({
+      token: "share-token",
+      players: ["Alice", "Bob", "Cara", "Dan"],
+      schedule: sharedSchedule,
+      playedMatchKeys: [],
+      expiresAt: "2026-06-14T18:30:00.000Z"
+    });
+    mockedSharedSessionApi.subscribeToSession.mockImplementation(
+      (_token, _onChange, onStatusChange) => {
+        statusHandler = onStatusChange;
+        return { unsubscribe: vi.fn() };
+      }
+    );
+
+    render(<App />);
+    await screen.findByText("Played: 0 / 2");
+
+    act(() => {
+      statusHandler?.("reconnecting");
+    });
+    expect(screen.getByText("Live sync reconnecting.")).toBeTruthy();
+
+    act(() => {
+      statusHandler?.("connected");
+    });
+    expect(screen.queryByText("Live sync reconnecting.")).toBeNull();
   });
 });

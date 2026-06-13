@@ -258,12 +258,24 @@ button svg,
   color: var(--steel);
 }
 
-.share-link {
+.share-link-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
   margin-top: 8px;
+}
+
+.share-link {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-wrap: anywhere;
   color: var(--slate);
   font-size: 0.9rem;
   line-height: 1.5;
+}
+
+.copy-link-button {
+  flex: 0 0 auto;
 }
 
 .tabs {
@@ -429,6 +441,15 @@ button svg,
 
   .action-row,
   .action-row .secondary-button {
+    width: 100%;
+  }
+
+  .share-link-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .copy-link-button {
     width: 100%;
   }
 

@@ -71,6 +71,7 @@ export function App() {
     const subscription = sharedSessionApi.subscribeToSession(
       sharedSession.token,
       () => {
+        setSyncStatus("connected");
         void loadSharedSession(sharedSession.token, { silent: true });
       },
       setSyncStatus
@@ -188,6 +189,21 @@ export function App() {
     }
 
     const copied = await copyText(formatScheduleText(results));
+
+    if (copied) {
+      setCopyStatus("copied");
+      return;
+    }
+
+    setCopyStatus("failed");
+  }
+
+  async function handleCopySharedLink() {
+    if (!sharedSession?.shareUrl) {
+      return;
+    }
+
+    const copied = await copyText(sharedSession.shareUrl);
 
     if (copied) {
       setCopyStatus("copied");
@@ -345,7 +361,17 @@ export function App() {
                 ) : null}
                 {sharedUntilText ? <p className="status-text">{sharedUntilText}</p> : null}
                 {sharedSession?.shareUrl ? (
-                  <p className="share-link">{sharedSession.shareUrl}</p>
+                  <div className="share-link-row">
+                    <p className="share-link">{sharedSession.shareUrl}</p>
+                    <button
+                      className="secondary-button copy-link-button"
+                      type="button"
+                      onClick={() => void handleCopySharedLink()}
+                    >
+                      <Clipboard aria-hidden="true" />
+                      <span>Copy link</span>
+                    </button>
+                  </div>
                 ) : null}
                 {shareStatus === "failed" ? (
                   <p className="status-text error-text">Could not create shared session.</p>
