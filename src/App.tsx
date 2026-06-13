@@ -24,6 +24,7 @@ interface SharedSessionView {
 }
 
 const SAMPLE_PLAYERS = ["Alice", "Bob", "Cara", "Dan", "Evan"].join("\n");
+const SHARED_SESSION_POLL_INTERVAL_MS = 5_000;
 
 export function App() {
   const [rawPlayers, setRawPlayers] = useState(SAMPLE_PLAYERS);
@@ -77,6 +78,18 @@ export function App() {
 
     return () => subscription.unsubscribe();
   }, [sharedSession?.token]);
+
+  useEffect(() => {
+    if (!sharedSession?.token || syncStatus !== "reconnecting") {
+      return undefined;
+    }
+
+    const intervalId = window.setInterval(() => {
+      void loadSharedSession(sharedSession.token, { silent: true });
+    }, SHARED_SESSION_POLL_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [sharedSession?.token, syncStatus]);
 
   async function loadSharedSession(token: string, options?: { silent: boolean }) {
     if (!options?.silent) {

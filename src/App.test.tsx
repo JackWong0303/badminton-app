@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -56,6 +56,7 @@ describe("App", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("generates all matches and a schedule from one-name-per-line input", async () => {
@@ -325,6 +326,47 @@ describe("App", () => {
     broadcastHandler?.();
 
     expect(await screen.findByText("Played: 1 / 2")).toBeTruthy();
+    expect(mockedSharedSessionApi.getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("polls shared state while realtime is reconnecting", async () => {
+    vi.useFakeTimers();
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession
+      .mockResolvedValueOnce({
+        token: "share-token",
+        players: ["Alice", "Bob", "Cara", "Dan"],
+        schedule: sharedSchedule,
+        playedMatchKeys: [],
+        expiresAt: "2026-06-14T18:30:00.000Z"
+      })
+      .mockResolvedValueOnce({
+        token: "share-token",
+        players: ["Alice", "Bob", "Cara", "Dan"],
+        schedule: sharedSchedule,
+        playedMatchKeys: ["Alice+Bob vs Cara+Dan"],
+        expiresAt: "2026-06-14T18:30:00.000Z"
+      });
+    mockedSharedSessionApi.subscribeToSession.mockImplementation(
+      (_token, _onChange, onStatusChange) => {
+        onStatusChange("reconnecting");
+        return { unsubscribe: vi.fn() };
+      }
+    );
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Played: 0 / 2")).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Played: 1 / 2")).toBeTruthy();
     expect(mockedSharedSessionApi.getSession).toHaveBeenCalledTimes(2);
   });
 });
