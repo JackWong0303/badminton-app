@@ -1,5 +1,5 @@
-import { Clipboard, ListChecks, RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Clipboard, ListChecks, RefreshCw, Share2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import {
   buildSchedule,
   generateUniqueMatches,
@@ -7,6 +7,7 @@ import {
   type ScheduledMatch,
   validatePlayers
 } from "./domain/badminton";
+import { sharedSessionApi } from "./services/sharedSessions";
 
 type ActiveTab = "schedule" | "matches";
 
@@ -14,6 +15,12 @@ interface Results {
   players: string[];
   matches: Match[];
   schedule: ScheduledMatch[];
+}
+
+interface SharedSessionView {
+  token: string;
+  expiresAt: string;
+  shareUrl?: string;
 }
 
 const SAMPLE_PLAYERS = ["Alice", "Bob", "Cara", "Dan", "Evan"].join("\n");
@@ -25,6 +32,15 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("schedule");
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const [playedMatchKeys, setPlayedMatchKeys] = useState<Set<string>>(() => new Set());
+  const [sharedSession, setSharedSession] = useState<SharedSessionView | null>(null);
+  const [shareStatus, setShareStatus] = useState<"idle" | "sharing" | "shared" | "failed">(
+    "idle"
+  );
+  const [sharedLoadStatus, setSharedLoadStatus] = useState<"idle" | "loading" | "failed">(
+    "idle"
+  );
+  const [sharedUpdateError, setSharedUpdateError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<"connected" | "reconnecting" | null>(null);
 
   const restCounts = useMemo(() => {
     if (!results) {
@@ -37,9 +53,74 @@ export function App() {
     }));
   }, [results]);
 
+  useEffect(() => {
+    const token = getSessionTokenFromUrl();
+
+    if (token) {
+      void loadSharedSession(token);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sharedSession?.token) {
+      setSyncStatus(null);
+      return undefined;
+    }
+
+    const subscription = sharedSessionApi.subscribeToSession(
+      sharedSession.token,
+      () => {
+        void loadSharedSession(sharedSession.token, { silent: true });
+      },
+      setSyncStatus
+    );
+
+    return () => subscription.unsubscribe();
+  }, [sharedSession?.token]);
+
+  async function loadSharedSession(token: string, options?: { silent: boolean }) {
+    if (!options?.silent) {
+      setSharedLoadStatus("loading");
+    }
+
+    try {
+      const snapshot = await sharedSessionApi.getSession(token);
+
+      setErrors([]);
+      setCopyStatus("idle");
+      setShareStatus("shared");
+      setSharedUpdateError(null);
+      setResults({
+        players: snapshot.players,
+        matches: snapshot.schedule.map((scheduledMatch) => scheduledMatch.match),
+        schedule: snapshot.schedule
+      });
+      setRawPlayers(snapshot.players.join("\n"));
+      setPlayedMatchKeys(new Set(snapshot.playedMatchKeys));
+      setSharedSession({
+        token: snapshot.token,
+        expiresAt: snapshot.expiresAt,
+        shareUrl: getShareUrl(snapshot.token)
+      });
+      setActiveTab("schedule");
+      setSharedLoadStatus("idle");
+    } catch {
+      if (!options?.silent) {
+        setResults(null);
+        setSharedSession(null);
+        setSharedLoadStatus("failed");
+      }
+    }
+  }
+
   function handleGenerate() {
     const validation = validatePlayers(rawPlayers);
     setCopyStatus("idle");
+    setShareStatus("idle");
+    setSharedUpdateError(null);
+    setSharedSession(null);
+    setSyncStatus(null);
+    clearSessionTokenFromUrl();
 
     if (!validation.valid) {
       setErrors(validation.errors);
@@ -56,18 +137,36 @@ export function App() {
     setActiveTab("schedule");
   }
 
-  function handlePlayedChange(matchKey: string, played: boolean) {
-    setPlayedMatchKeys((current) => {
-      const next = new Set(current);
+  async function handlePlayedChange(matchKey: string, played: boolean) {
+    if (!sharedSession) {
+      setPlayedMatchKeys((current) => updatePlayedKeys(current, matchKey, played));
+      return;
+    }
 
-      if (played) {
-        next.add(matchKey);
-      } else {
-        next.delete(matchKey);
-      }
+    const previous = new Set(playedMatchKeys);
 
-      return next;
-    });
+    setSharedUpdateError(null);
+    setPlayedMatchKeys((current) => updatePlayedKeys(current, matchKey, played));
+
+    try {
+      const update = await sharedSessionApi.setMatchPlayed({
+        token: sharedSession.token,
+        matchKey,
+        played
+      });
+
+      setPlayedMatchKeys(new Set(update.playedMatchKeys));
+    } catch {
+      setPlayedMatchKeys(previous);
+      setSharedUpdateError("Could not update the shared session.");
+      return;
+    }
+
+    try {
+      await sharedSessionApi.publishSessionChange(sharedSession.token);
+    } catch {
+      setSyncStatus("reconnecting");
+    }
   }
 
   async function handleCopySchedule() {
@@ -84,6 +183,43 @@ export function App() {
 
     setCopyStatus("failed");
   }
+
+  async function handleCreateSharedSession() {
+    if (!results) {
+      return;
+    }
+
+    setShareStatus("sharing");
+    setCopyStatus("idle");
+
+    try {
+      const created = await sharedSessionApi.createSession({
+        players: results.players,
+        schedule: results.schedule
+      });
+
+      setSharedSession(created);
+      setShareStatus("shared");
+      setSharedUpdateError(null);
+      window.history.replaceState({}, "", `/?session=${encodeURIComponent(created.token)}`);
+      await copyText(created.shareUrl);
+    } catch {
+      setShareStatus("failed");
+    }
+  }
+
+  function handleBackToGenerator() {
+    setSharedLoadStatus("idle");
+    setShareStatus("idle");
+    setSharedSession(null);
+    setSharedUpdateError(null);
+    setSyncStatus(null);
+    clearSessionTokenFromUrl();
+  }
+
+  const sharedUntilText = sharedSession
+    ? `Shared until ${formatSharedUntil(sharedSession.expiresAt)}`
+    : null;
 
   return (
     <main className="app-shell">
@@ -126,7 +262,20 @@ export function App() {
         </div>
 
         <div className="results-panel">
-          {results ? (
+          {sharedLoadStatus === "loading" ? (
+            <div className="empty-state">
+              <ListChecks aria-hidden="true" />
+              <p>Loading shared session...</p>
+            </div>
+          ) : sharedLoadStatus === "failed" ? (
+            <div className="empty-state">
+              <ListChecks aria-hidden="true" />
+              <p>This shared session is unavailable or expired.</p>
+              <button className="secondary-button" type="button" onClick={handleBackToGenerator}>
+                Back to generator
+              </button>
+            </div>
+          ) : results ? (
             <>
               <dl className="summary-list" aria-label="Generation summary">
                 <Metric label="Players" value={`${results.players.length} players`} />
@@ -144,10 +293,31 @@ export function App() {
               <div className="rest-summary" aria-label="Rest counts">
                 <div className="section-heading">
                   <h2>Rest Rotation</h2>
-                  <button className="secondary-button" type="button" onClick={handleCopySchedule}>
-                    <Clipboard aria-hidden="true" />
-                    <span>Copy schedule</span>
-                  </button>
+                  <div className="action-row">
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      onClick={handleCopySchedule}
+                    >
+                      <Clipboard aria-hidden="true" />
+                      <span>Copy schedule</span>
+                    </button>
+                    <button
+                      className="secondary-button"
+                      disabled={shareStatus === "sharing" || Boolean(sharedSession)}
+                      type="button"
+                      onClick={handleCreateSharedSession}
+                    >
+                      <Share2 aria-hidden="true" />
+                      <span>
+                        {sharedSession
+                          ? "Shared"
+                          : shareStatus === "sharing"
+                            ? "Sharing..."
+                            : "Share"}
+                      </span>
+                    </button>
+                  </div>
                 </div>
                 <div className="rest-list">
                   {restCounts.map(({ player, count }) => (
@@ -159,6 +329,19 @@ export function App() {
                 {copyStatus === "copied" ? <p className="status-text">Copied.</p> : null}
                 {copyStatus === "failed" ? (
                   <p className="status-text error-text">Copy failed.</p>
+                ) : null}
+                {sharedUntilText ? <p className="status-text">{sharedUntilText}</p> : null}
+                {sharedSession?.shareUrl ? (
+                  <p className="share-link">{sharedSession.shareUrl}</p>
+                ) : null}
+                {shareStatus === "failed" ? (
+                  <p className="status-text error-text">Could not create shared session.</p>
+                ) : null}
+                {sharedUpdateError ? (
+                  <p className="status-text error-text">{sharedUpdateError}</p>
+                ) : null}
+                {syncStatus === "reconnecting" ? (
+                  <p className="status-text muted-text">Live sync reconnecting.</p>
                 ) : null}
               </div>
 
@@ -201,7 +384,7 @@ export function App() {
                             className="played-checkbox"
                             type="checkbox"
                             onChange={(event) =>
-                              handlePlayedChange(
+                              void handlePlayedChange(
                                 scheduledMatch.match.key,
                                 event.target.checked
                               )
@@ -251,6 +434,18 @@ export function App() {
   );
 }
 
+function updatePlayedKeys(current: Set<string>, matchKey: string, played: boolean): Set<string> {
+  const next = new Set(current);
+
+  if (played) {
+    next.add(matchKey);
+  } else {
+    next.delete(matchKey);
+  }
+
+  return next;
+}
+
 function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div className="metric">
@@ -285,6 +480,31 @@ function formatScheduleText(results: Results): string {
     "",
     ...rows
   ].join("\n");
+}
+
+function formatSharedUntil(expiresAt: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "America/Toronto"
+  }).format(new Date(expiresAt));
+}
+
+function getSessionTokenFromUrl(): string | null {
+  return new URLSearchParams(window.location.search).get("session");
+}
+
+function getShareUrl(token: string): string {
+  return `${window.location.origin}/?session=${encodeURIComponent(token)}`;
+}
+
+function clearSessionTokenFromUrl() {
+  if (getSessionTokenFromUrl()) {
+    window.history.replaceState({}, "", "/");
+  }
 }
 
 async function copyText(text: string): Promise<boolean> {

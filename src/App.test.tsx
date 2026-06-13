@@ -1,9 +1,63 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import type { ScheduledMatch } from "./domain/badminton";
+import { sharedSessionApi } from "./services/sharedSessions";
+
+vi.mock("./services/sharedSessions", () => ({
+  sharedSessionApi: {
+    createSession: vi.fn(),
+    getSession: vi.fn(),
+    setMatchPlayed: vi.fn(),
+    publishSessionChange: vi.fn(),
+    subscribeToSession: vi.fn()
+  }
+}));
+
+const mockedSharedSessionApi = vi.mocked(sharedSessionApi);
+
+const sharedSchedule: ScheduledMatch[] = [
+  {
+    match: {
+      key: "Alice+Bob vs Cara+Dan",
+      teams: [
+        ["Alice", "Bob"],
+        ["Cara", "Dan"]
+      ],
+      players: ["Alice", "Bob", "Cara", "Dan"]
+    },
+    restingPlayers: []
+  },
+  {
+    match: {
+      key: "Alice+Cara vs Bob+Dan",
+      teams: [
+        ["Alice", "Cara"],
+        ["Bob", "Dan"]
+      ],
+      players: ["Alice", "Bob", "Cara", "Dan"]
+    },
+    restingPlayers: []
+  }
+];
 
 describe("App", () => {
+  beforeEach(() => {
+    mockedSharedSessionApi.createSession.mockReset();
+    mockedSharedSessionApi.getSession.mockReset();
+    mockedSharedSessionApi.setMatchPlayed.mockReset();
+    mockedSharedSessionApi.publishSessionChange.mockReset();
+    mockedSharedSessionApi.subscribeToSession.mockReset();
+    mockedSharedSessionApi.publishSessionChange.mockResolvedValue(undefined);
+    mockedSharedSessionApi.subscribeToSession.mockReturnValue({ unsubscribe: vi.fn() });
+    window.history.replaceState({}, "", "/");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("generates all matches and a schedule from one-name-per-line input", async () => {
     const user = userEvent.setup();
 
@@ -102,5 +156,175 @@ describe("App", () => {
 
     expect(execCommand).toHaveBeenCalledWith("copy");
     expect(screen.getByText("Copied.")).toBeTruthy();
+  });
+
+  it("creates a shared session from a generated schedule and shows the share link", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText }
+    });
+    mockedSharedSessionApi.createSession.mockResolvedValue({
+      token: "share-token",
+      expiresAt: "2026-06-14T18:30:00.000Z",
+      shareUrl: "http://localhost/?session=share-token"
+    });
+
+    render(<App />);
+    await user.clear(screen.getByLabelText("Player names"));
+    await user.type(screen.getByLabelText("Player names"), "Alice\nBob\nCara\nDan");
+    await user.click(screen.getByRole("button", { name: "Generate" }));
+    await user.click(screen.getByRole("button", { name: "Share" }));
+
+    expect(mockedSharedSessionApi.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        players: ["Alice", "Bob", "Cara", "Dan"],
+        schedule: expect.any(Array)
+      })
+    );
+    expect(screen.getByText("Shared until Jun 14, 2026, 2:30 PM")).toBeTruthy();
+    expect(screen.getByText("http://localhost/?session=share-token")).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith("http://localhost/?session=share-token");
+  });
+
+  it("loads a shared-session URL and renders stored remote state", async () => {
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession.mockResolvedValue({
+      token: "share-token",
+      players: ["Alice", "Bob", "Cara", "Dan"],
+      schedule: sharedSchedule,
+      playedMatchKeys: ["Alice+Bob vs Cara+Dan"],
+      expiresAt: "2026-06-14T18:30:00.000Z"
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("Shared until Jun 14, 2026, 2:30 PM")).toBeTruthy();
+    expect(screen.getByText("Played: 1 / 2")).toBeTruthy();
+    expect(
+      (screen.getByRole("checkbox", { name: "Mark Match 1 as played" }) as HTMLInputElement)
+        .checked
+    ).toBe(true);
+    expect(mockedSharedSessionApi.subscribeToSession).toHaveBeenCalledWith(
+      "share-token",
+      expect.any(Function),
+      expect.any(Function)
+    );
+  });
+
+  it("updates shared checkbox state through the remote API", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession.mockResolvedValue({
+      token: "share-token",
+      players: ["Alice", "Bob", "Cara", "Dan"],
+      schedule: sharedSchedule,
+      playedMatchKeys: [],
+      expiresAt: "2026-06-14T18:30:00.000Z"
+    });
+    mockedSharedSessionApi.setMatchPlayed.mockResolvedValue({
+      playedMatchKeys: ["Alice+Bob vs Cara+Dan"]
+    });
+
+    render(<App />);
+    await screen.findByText("Played: 0 / 2");
+    await user.click(screen.getByRole("checkbox", { name: "Mark Match 1 as played" }));
+
+    expect(mockedSharedSessionApi.setMatchPlayed).toHaveBeenCalledWith({
+      token: "share-token",
+      matchKey: "Alice+Bob vs Cara+Dan",
+      played: true
+    });
+    expect(await screen.findByText("Played: 1 / 2")).toBeTruthy();
+  });
+
+  it("reverts a shared checkbox when the remote update fails", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession.mockResolvedValue({
+      token: "share-token",
+      players: ["Alice", "Bob", "Cara", "Dan"],
+      schedule: sharedSchedule,
+      playedMatchKeys: [],
+      expiresAt: "2026-06-14T18:30:00.000Z"
+    });
+    mockedSharedSessionApi.setMatchPlayed.mockRejectedValue(new Error("network"));
+
+    render(<App />);
+    await screen.findByText("Played: 0 / 2");
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Mark Match 1 as played"
+    }) as HTMLInputElement;
+
+    await user.click(checkbox);
+
+    expect(await screen.findByText("Could not update the shared session.")).toBeTruthy();
+    expect(screen.getByText("Played: 0 / 2")).toBeTruthy();
+    expect(checkbox.checked).toBe(false);
+  });
+
+  it("keeps shared checkbox updates when only broadcast publishing fails", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession.mockResolvedValue({
+      token: "share-token",
+      players: ["Alice", "Bob", "Cara", "Dan"],
+      schedule: sharedSchedule,
+      playedMatchKeys: [],
+      expiresAt: "2026-06-14T18:30:00.000Z"
+    });
+    mockedSharedSessionApi.setMatchPlayed.mockResolvedValue({
+      playedMatchKeys: ["Alice+Bob vs Cara+Dan"]
+    });
+    mockedSharedSessionApi.publishSessionChange.mockRejectedValue(new Error("broadcast"));
+
+    render(<App />);
+    await screen.findByText("Played: 0 / 2");
+    await user.click(screen.getByRole("checkbox", { name: "Mark Match 1 as played" }));
+
+    expect(await screen.findByText("Played: 1 / 2")).toBeTruthy();
+    expect(screen.getByText("Live sync reconnecting.")).toBeTruthy();
+  });
+
+  it("shows an expired state when a shared session cannot be loaded", async () => {
+    window.history.replaceState({}, "", "/?session=expired-token");
+    mockedSharedSessionApi.getSession.mockRejectedValue(new Error("Session expired"));
+
+    render(<App />);
+
+    expect(await screen.findByText("This shared session is unavailable or expired.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back to generator" })).toBeTruthy();
+  });
+
+  it("refetches shared state after a realtime broadcast", async () => {
+    let broadcastHandler: (() => void) | undefined;
+    window.history.replaceState({}, "", "/?session=share-token");
+    mockedSharedSessionApi.getSession
+      .mockResolvedValueOnce({
+        token: "share-token",
+        players: ["Alice", "Bob", "Cara", "Dan"],
+        schedule: sharedSchedule,
+        playedMatchKeys: [],
+        expiresAt: "2026-06-14T18:30:00.000Z"
+      })
+      .mockResolvedValueOnce({
+        token: "share-token",
+        players: ["Alice", "Bob", "Cara", "Dan"],
+        schedule: sharedSchedule,
+        playedMatchKeys: ["Alice+Bob vs Cara+Dan"],
+        expiresAt: "2026-06-14T18:30:00.000Z"
+      });
+    mockedSharedSessionApi.subscribeToSession.mockImplementation((_token, onChange) => {
+      broadcastHandler = onChange;
+      return { unsubscribe: vi.fn() };
+    });
+
+    render(<App />);
+    await screen.findByText("Played: 0 / 2");
+    broadcastHandler?.();
+
+    expect(await screen.findByText("Played: 1 / 2")).toBeTruthy();
+    expect(mockedSharedSessionApi.getSession).toHaveBeenCalledTimes(2);
   });
 });

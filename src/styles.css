@@ -40,6 +40,11 @@ button {
   cursor: pointer;
 }
 
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
 .app-shell {
   min-height: 100vh;
 }
@@ -103,10 +108,15 @@ h2 {
 }
 
 .panel-header,
-.section-heading {
+.section-heading,
+.action-row {
   display: flex;
   gap: 12px;
   align-items: center;
+}
+
+.panel-header,
+.section-heading {
   justify-content: space-between;
   margin-bottom: 16px;
 }
@@ -242,6 +252,18 @@ button svg,
 
 .error-text {
   color: var(--error);
+}
+
+.muted-text {
+  color: var(--steel);
+}
+
+.share-link {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  color: var(--slate);
+  font-size: 0.9rem;
+  line-height: 1.5;
 }
 
 .tabs {
@@ -400,8 +422,14 @@ button svg,
     grid-template-columns: 1fr;
   }
 
-  .section-heading {
+  .section-heading,
+  .action-row {
     flex-direction: column;
+  }
+
+  .action-row,
+  .action-row .secondary-button {
+    width: 100%;
   }
 
   .match-teams {
