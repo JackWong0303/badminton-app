@@ -17,6 +17,17 @@ vi.mock("./services/sharedSessions", () => ({
 
 const mockedSharedSessionApi = vi.mocked(sharedSessionApi);
 
+function getWorkflowTab(name: string, selected: boolean) {
+  return within(screen.getByRole("tablist", { name: "Generator workflow" })).getByRole("tab", {
+    name,
+    selected
+  });
+}
+
+function getResultsTab(name: string) {
+  return within(screen.getByRole("tablist", { name: "Results" })).getByRole("tab", { name });
+}
+
 const sharedSchedule: ScheduledMatch[] = [
   {
     match: {
@@ -59,6 +70,14 @@ describe("App", () => {
     vi.useRealTimers();
   });
 
+  it("renders Players and Schedule as top-level tabs", () => {
+    render(<App />);
+
+    expect(getWorkflowTab("Players", true)).toBeTruthy();
+    expect(getWorkflowTab("Schedule", false)).toBeTruthy();
+    expect(screen.getByLabelText("Player names")).toBeTruthy();
+  });
+
   it("generates all matches and a schedule from one-name-per-line input", async () => {
     const user = userEvent.setup();
 
@@ -67,12 +86,13 @@ describe("App", () => {
     await user.type(screen.getByLabelText("Player names"), "Alice\nBob\nCara\nDan\nEvan");
     await user.click(screen.getByRole("button", { name: "Generate" }));
 
+    expect(getWorkflowTab("Schedule", true)).toBeTruthy();
     expect(screen.getByText("5 players")).toBeTruthy();
     expect(screen.getByText("15 unique matches")).toBeTruthy();
     expect(screen.getByText("15 scheduled matches")).toBeTruthy();
     expect(screen.getByText("Match 1")).toBeTruthy();
 
-    await user.click(screen.getByRole("tab", { name: "All Matches" }));
+    await user.click(getResultsTab("All Matches"));
     expect(within(screen.getByTestId("all-matches")).getAllByRole("listitem")).toHaveLength(15);
   });
 
@@ -84,6 +104,7 @@ describe("App", () => {
     await user.type(screen.getByLabelText("Player names"), "Alice\nBob\nAlice");
     await user.click(screen.getByRole("button", { name: "Generate" }));
 
+    expect(getWorkflowTab("Players", true)).toBeTruthy();
     expect(screen.getByText("Enter at least 4 players.")).toBeTruthy();
     expect(screen.getByText("Player names must be unique.")).toBeTruthy();
     expect(screen.queryByText("scheduled matches")).toBeNull();
@@ -128,6 +149,7 @@ describe("App", () => {
     expect(screen.getByText("Played: 0 / 3")).toBeTruthy();
 
     await user.click(screen.getByRole("checkbox", { name: "Mark Match 1 as played" }));
+    await user.click(getWorkflowTab("Players", false));
     await user.click(screen.getByRole("button", { name: "Generate" }));
 
     expect(screen.getByText("Played: 0 / 3")).toBeTruthy();
@@ -202,6 +224,7 @@ describe("App", () => {
     render(<App />);
 
     expect(await screen.findByText("Shared until Jun 14, 2026, 2:30 PM")).toBeTruthy();
+    expect(getWorkflowTab("Schedule", true)).toBeTruthy();
     expect(screen.getByText("Played: 1 / 2")).toBeTruthy();
     expect(
       (screen.getByRole("checkbox", { name: "Mark Match 1 as played" }) as HTMLInputElement)
@@ -315,13 +338,17 @@ describe("App", () => {
   });
 
   it("shows an expired state when a shared session cannot be loaded", async () => {
+    const user = userEvent.setup();
     window.history.replaceState({}, "", "/?session=expired-token");
     mockedSharedSessionApi.getSession.mockRejectedValue(new Error("Session expired"));
 
     render(<App />);
 
     expect(await screen.findByText("This shared session is unavailable or expired.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Back to generator" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Back to generator" }));
+
+    expect(getWorkflowTab("Players", true)).toBeTruthy();
+    expect(screen.getByLabelText("Player names")).toBeTruthy();
   });
 
   it("refetches shared state after a realtime broadcast", async () => {
