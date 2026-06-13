@@ -24,6 +24,7 @@ export function App() {
   const [results, setResults] = useState<Results | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>("schedule");
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const [playedMatchKeys, setPlayedMatchKeys] = useState<Set<string>>(() => new Set());
 
   const restCounts = useMemo(() => {
     if (!results) {
@@ -51,7 +52,22 @@ export function App() {
 
     setErrors([]);
     setResults({ players: validation.players, matches, schedule });
+    setPlayedMatchKeys(new Set());
     setActiveTab("schedule");
+  }
+
+  function handlePlayedChange(matchKey: string, played: boolean) {
+    setPlayedMatchKeys((current) => {
+      const next = new Set(current);
+
+      if (played) {
+        next.add(matchKey);
+      } else {
+        next.delete(matchKey);
+      }
+
+      return next;
+    });
   }
 
   async function handleCopySchedule() {
@@ -119,6 +135,10 @@ export function App() {
                   label="Schedule"
                   value={`${results.schedule.length} scheduled matches`}
                 />
+                <Metric
+                  label="Played"
+                  value={`Played: ${playedMatchKeys.size} / ${results.schedule.length}`}
+                />
               </dl>
 
               <div className="rest-summary" aria-label="Rest counts">
@@ -165,28 +185,48 @@ export function App() {
 
               {activeTab === "schedule" ? (
                 <ol className="match-list">
-                  {results.schedule.map((scheduledMatch, index) => (
-                    <li className="schedule-item" key={scheduledMatch.match.key}>
-                      <div className="schedule-row">
-                        <strong>Match {index + 1}</strong>
-                        <div className="match-teams">
-                          <span className="team-name">
-                            {formatTeam(scheduledMatch.match.teams[0])}
-                          </span>
-                          <span className="versus">vs</span>
-                          <span className="team-name">
-                            {formatTeam(scheduledMatch.match.teams[1])}
-                          </span>
+                  {results.schedule.map((scheduledMatch, index) => {
+                    const matchNumber = index + 1;
+                    const isPlayed = playedMatchKeys.has(scheduledMatch.match.key);
+
+                    return (
+                      <li
+                        className={`schedule-item${isPlayed ? " played" : ""}`}
+                        key={scheduledMatch.match.key}
+                      >
+                        <div className="schedule-row">
+                          <input
+                            aria-label={`Mark Match ${matchNumber} as played`}
+                            checked={isPlayed}
+                            className="played-checkbox"
+                            type="checkbox"
+                            onChange={(event) =>
+                              handlePlayedChange(
+                                scheduledMatch.match.key,
+                                event.target.checked
+                              )
+                            }
+                          />
+                          <strong>Match {matchNumber}</strong>
+                          <div className="match-teams">
+                            <span className="team-name">
+                              {formatTeam(scheduledMatch.match.teams[0])}
+                            </span>
+                            <span className="versus">vs</span>
+                            <span className="team-name">
+                              {formatTeam(scheduledMatch.match.teams[1])}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      <small>
-                        Resting:{" "}
-                        {scheduledMatch.restingPlayers.length > 0
-                          ? scheduledMatch.restingPlayers.join(", ")
-                          : "None"}
-                      </small>
-                    </li>
-                  ))}
+                        <small>
+                          Resting:{" "}
+                          {scheduledMatch.restingPlayers.length > 0
+                            ? scheduledMatch.restingPlayers.join(", ")
+                            : "None"}
+                        </small>
+                      </li>
+                    );
+                  })}
                 </ol>
               ) : (
                 <ol className="match-list compact" data-testid="all-matches">

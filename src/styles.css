@@ -31,7 +31,8 @@ body {
 }
 
 button,
-textarea {
+textarea,
+input {
   font: inherit;
 }
 
@@ -291,9 +292,26 @@ button svg,
 
 .schedule-row {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: 24px 88px minmax(0, 1fr);
   gap: 16px;
   align-items: center;
+}
+
+.played-checkbox {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.schedule-item.played {
+  background: var(--surface-soft);
+}
+
+.schedule-item.played strong,
+.schedule-item.played .team-name,
+.schedule-item.played small {
+  color: var(--steel);
 }
 
 .match-list strong {
@@ -324,7 +342,7 @@ button svg,
 .match-list small {
   display: block;
   margin-top: 6px;
-  padding-left: 104px;
+  padding-left: 144px;
   color: var(--steel);
 }
 

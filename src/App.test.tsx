@@ -56,6 +56,32 @@ describe("App", () => {
     );
   });
 
+  it("tracks played matches in the generated schedule until a new generation", async () => {
+    const user = userEvent.setup();
+
+    render(<App />);
+    await user.clear(screen.getByLabelText("Player names"));
+    await user.type(screen.getByLabelText("Player names"), "Alice\nBob\nCara\nDan");
+    await user.click(screen.getByRole("button", { name: "Generate" }));
+
+    expect(screen.getByText("Played: 0 / 3")).toBeTruthy();
+
+    await user.click(screen.getByRole("checkbox", { name: "Mark Match 1 as played" }));
+    expect(screen.getByText("Played: 1 / 3")).toBeTruthy();
+
+    await user.click(screen.getByRole("checkbox", { name: "Mark Match 1 as played" }));
+    expect(screen.getByText("Played: 0 / 3")).toBeTruthy();
+
+    await user.click(screen.getByRole("checkbox", { name: "Mark Match 1 as played" }));
+    await user.click(screen.getByRole("button", { name: "Generate" }));
+
+    expect(screen.getByText("Played: 0 / 3")).toBeTruthy();
+    expect(
+      (screen.getByRole("checkbox", { name: "Mark Match 1 as played" }) as HTMLInputElement)
+        .checked
+    ).toBe(false);
+  });
+
   it("falls back when the async clipboard API is unavailable", async () => {
     const user = userEvent.setup();
     const execCommand = vi.fn().mockReturnValue(true);
